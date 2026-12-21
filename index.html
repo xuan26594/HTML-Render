@@ -272,6 +272,35 @@ $('deleteTemplate').onclick=()=>{if(templateRecords.length<=1){alert('Cần gi�
 $('resetTemplate').onclick=()=>{if(!confirm('Khôi phục nội dung HTML RƯỢU mặc định cho template đang mở?'))return;$('template').value=DEFAULT_TEMPLATE;template=DEFAULT_TEMPLATE;const t=templateRecords.find(x=>x.id===activeTemplateId);if(t)t.content=DEFAULT_TEMPLATE;const saved=persistTemplates();refresh();$('templateNotice').textContent=saved?'Đã khôi phục HTML RƯỢU mặc định.':'Đã khôi phục trong phiên hiện tại; trình duyệt chưa lưu lâu dài. Hãy xuất thư viện JSON để giữ bản này.'};
 $('exportTemplateLibrary').onclick=()=>{const payload={version:1,exportedAt:new Date().toISOString(),activeTemplateId,templates:templateRecords};download('AEONESHOP_Template_Library.json',JSON.stringify(payload,null,2),'application/json');$('templateNotice').textContent='Đã xuất thư viện '+templateRecords.length+' template thành JSON.'};
 $('importTemplateLibrary').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;try{const parsed=JSON.parse(await file.text());const incoming=Array.isArray(parsed)?parsed:parsed.templates;if(!Array.isArray(incoming)||!incoming.length)throw new Error('File JSON không chứa danh sách templates.');const valid=incoming.filter(t=>t&&typeof t.name==='string'&&typeof t.category==='string'&&typeof t.content==='string');if(!valid.length)throw new Error('Không tìm thấy template hợp lệ (cần có name, category, content).');const seenIds=new Set();templateRecords=valid.map((t,i)=>{let id=String(t.id||('import-'+Date.now()+'-'+i));if(seenIds.has(id))id+='-'+i;seenIds.add(id);return {...t,id}});if(!templateRecords.some(t=>t.id==='wine-default'))templateRecords.unshift({id:'wine-default',category:'RƯỢU',name:'Template RƯỢU mặc định',content:DEFAULT_TEMPLATE});activeTemplateId=templateRecords[0].id;const requested=parsed.activeTemplateId;if(requested&&templateRecords.some(t=>t.id===requested))activeTemplateId=requested;activateTemplate(activeTemplateId);$('templateNotice').textContent='Đã nhập '+valid.length+' template. '+(persistTemplates()?'Thư viện đã được lưu trong trình duyệt.':'Thư viện đang dùng trong phiên này; hãy xuất JSON để lưu bản dự phòng.')}catch(err){$('templateNotice').textContent='Không nhập được thư viện template: '+err.message}finally{e.target.value=''}};
+// Copy HTML: Clipboard API trên HTTPS, fallback cho trình duyệt chặn quyền clipboard.
+async function copyHtmlToClipboard(text){
+  if(navigator.clipboard && window.isSecureContext){
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta=document.createElement('textarea');
+  ta.value=text;ta.setAttribute('readonly','');
+  ta.style.position='fixed';ta.style.opacity='0';ta.style.left='-9999px';
+  document.body.appendChild(ta);ta.focus();ta.select();ta.setSelectionRange(0,ta.value.length);
+  const copied=document.execCommand('copy');document.body.removeChild(ta);
+  if(!copied)throw new Error('Trình duyệt không cấp quyền sao chép. Hãy mở website bằng HTTPS hoặc tải file HTML.');
+}
+$('copyHtml').onclick=async()=>{
+  if(current<0||!rows[current])return;
+  const btn=$('copyHtml'), original=btn.textContent;
+  try{
+    const html=render(rows[current]);
+    await copyHtmlToClipboard(html);
+    btn.textContent='Đã copy HTML ✓';
+    $('fileNotice').textContent='Đã sao chép HTML của SKU '+(rows[current].sku||'đang chọn')+' vào clipboard.';
+  }catch(err){
+    btn.textContent='Copy thất bại';
+    $('fileNotice').textContent='Không thể copy HTML: '+err.message;
+    alert('Không thể sao chép HTML. '+err.message);
+  }finally{
+    setTimeout(()=>{btn.textContent=original},1800);
+  }
+};
 $('downloadOne').onclick=()=>{if(current<0)return;const r=rows[current];const g=duplicateGroups().find(x=>x.sku===String(r.sku||'').trim().toUpperCase());if(g&&!confirm('SKU '+r.sku+' đang bị trùng ('+g.indices.length+' dòng). Bạn vẫn muốn tải riêng SKU này?'))return;download(filename(r),render(r))};
 $('exportZip').onclick=async()=>{if(!window.JSZip){alert('Không tải được thư viện ZIP. Kiểm tra kết nối Internet.');return}const dups=duplicateGroups(),dupSet=duplicateIndexSet();let exportRows=rows;if(dups.length){const skipped=dupSet.size;if(!confirm('Phát hiện '+dups.length+' nhóm SKU trùng ('+skipped+' dòng). Để tránh xuất dữ liệu trùng, tool sẽ bỏ toàn bộ các dòng thuộc nhóm trùng và chỉ xuất '+(rows.length-skipped)+' SKU không trùng. Tiếp tục?'))return;exportRows=rows.filter((r,i)=>!dupSet.has(i))}if(!exportRows.length){alert('Không còn SKU hợp lệ để xuất sau khi loại các dòng trùng. Hãy xử lý SKU trùng rồi thử lại.');return}let zip=new JSZip(),folder=zip.folder('html-'+(($('templateCategory').value||'products').trim().replace(/[^a-z0-9_-]/gi,'_')));exportRows.forEach(r=>folder.file(filename(r),render(r)));const blob=await zip.generateAsync({type:'blob'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='AEONESHOP_'+(($('templateCategory').value||'HTML').trim().replace(/[^a-z0-9_-]/gi,'_'))+'_HTML.zip';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500)};
 $('exportReport').onclick=()=>{const dups=duplicateGroups();const dupMap=new Map(dups.flatMap(g=>g.indices.map(i=>[i,g.sku])));let lines=[['SKU','Tên sản phẩm','Lỗi','Trường tùy chọn thiếu','Nhóm SKU trùng'].join(',')];rows.forEach((r,i)=>{const e=validate(r,i);const miss=['brand_name','product_origin','ingredients','unit_type','volume','long_description','sapo','image_1','image_2','alcohol_content','production_expiry','usage_instructions','storage_instructions'].filter(k=>!r[k]);if(e.length||miss.length)lines.push([r.sku,r.product_name,e.join('; '),miss.join('; '),dupMap.get(i)||''].map(v=>'"'+String(v||'').replace(/"/g,'""')+'"').join(','))});download('wine_html_quality_report.csv','\ufeff'+lines.join('\n'),'text/csv')};
